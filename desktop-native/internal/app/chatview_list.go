@@ -169,7 +169,7 @@ type cvTlKey struct{ i int }
 // only when the list changes shape (not per frame).
 func (a *App) cvTurns(ts *threadState) []cvTurn {
 	tl := &a.cv.tl
-	msgs := ts.data.Messages
+	msgs := a.shownMsgs(ts)
 	lastID := ""
 	if len(msgs) > 0 {
 		lastID = msgs[len(msgs)-1].ID
@@ -540,8 +540,8 @@ func (a *App) cvScrollToTurn(ts *threadState, i int) {
 	if turns[i].msg >= 0 {
 		tl.jump = nil
 		a.czScrollToRow(ts, turns[i].msg) // behavior 'smooth' (cz_jump.go)
-		if ts.data != nil && turns[i].msg < len(ts.data.Messages) {
-			a.n3aFlashImpact(ts.id, ts.data.Messages[turns[i].msg].ID)
+		if msgs := a.shownMsgs(ts); turns[i].msg < len(msgs) {
+			a.n3aFlashImpact(ts.id, msgs[turns[i].msg].ID)
 		}
 		return
 	}
@@ -564,7 +564,7 @@ func (a *App) cvTlJumpTick(c *ui.Context, ts *threadState) {
 		tl.jump = nil
 		return
 	}
-	msgs := ts.data.Messages
+	msgs := a.shownMsgs(ts)
 	if k := indexOf(msgs, j.id); k >= 0 {
 		tl.jump = nil
 		a.czScrollToRow(ts, k) // cz_jump.go

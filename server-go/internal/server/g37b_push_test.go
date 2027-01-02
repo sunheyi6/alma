@@ -78,9 +78,10 @@ func TestG37bReplyNotifyGo(t *testing.T) {
 		}
 	}
 	exec(`INSERT INTO chat_threads (id, title) VALUES ('t1', '  Trip plan '), ('t2', '   ')`)
-	exec(`INSERT INTO chat_messages (id, message) VALUES ('m1', ?), ('m2', ?), ('m3', 'not json')`,
+	exec(`INSERT INTO chat_messages (id, message) VALUES ('m1', ?), ('m2', ?), ('m3', 'not json'), ('m4', ?)`,
 		`{"parts":[{"type":"reasoning","text":"hm"},{"type":"text","text":"  Booked the\ttrain.\n \nDetails:\n- 9:00"},{"type":"text","text":"more"}]}`,
-		`{"parts":[{"type":"tool-x","input":{}}]}`)
+		`{"parts":[{"type":"tool-x","input":{}}]}`,
+		`{"parts":[{"type":"text","text":"**Done**: `+"`a_b.ts`"+`\n- **one**\n\nMore."}]}`)
 	run := func(thread, msg, overview string) error {
 		t.Helper()
 		return s.replyNotifyGo(ctx, db, thread, msg, overview)
@@ -97,6 +98,7 @@ func TestG37bReplyNotifyGo(t *testing.T) {
 		{"t1", "m2", ""},                        // tool calls only: nothing
 		{"t1", "nope", ""},                      // no message: nothing
 		{"t1", "m1", strings.Repeat("ab ", 50)}, // clamped to 110 + …
+		{"t1", "m4", ""},                        // in plain words
 	} {
 		if err := run(c.thread, c.msg, c.overview); err != nil {
 			t.Fatal(err)
@@ -106,6 +108,7 @@ func TestG37bReplyNotifyGo(t *testing.T) {
 		"reply|Trip plan|Booked the train.",
 		"reply|Alma|Overview of the turn",
 		"reply|Trip plan|" + strings.TrimRight(strings.Repeat("ab ", 37)[:110], " ") + "…",
+		"reply|Trip plan|Done: a_b.ts · one",
 	}
 	if strings.Join(*sent, "\n") != strings.Join(want, "\n") {
 		t.Fatalf("sent\n%s\nwant\n%s", strings.Join(*sent, "\n"), strings.Join(want, "\n"))
@@ -162,6 +165,44 @@ func TestCronReplyNotifyLeavesNodeIdle(t *testing.T) {
 		t.Fatal("pushed twice")
 	case <-time.After(50 * time.Millisecond):
 	}
+}
+
+// The personal agent's main conversation speaks in her name, whatever its own
+// title is; every other conversation keeps its title (X: @T_t__biu).
+func TestMainConversationPushTitle(t *testing.T) {
+	t.Setenv("ALMA_USER_DATA_DIR", t.TempDir())
+	t.Setenv("ALMA_MOBILE_PUSH_IGNORE_IDLE", "1")
+	db, _ := openBotsServerTestDB(t)
+	exec := func(q string) {
+		t.Helper()
+		if _, err := db.Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	at := `'2026-03-01T10:00:00.000Z', '2026-03-01T10:00:00.000Z'`
+	exec(`INSERT INTO chat_threads (id, title, created_at, updated_at) VALUES ('main', 'Trip to Kyoto', ` + at + `), ('t1', 'Deploy', ` + at + `)`)
+	s, _, sent := pushServerOn(t, db)
+	s.Registry = router.New("")
+	var calls []string
+	g38Personal(s, &calls)
+	ctx := context.Background()
+	writePersonalState(t, `{"settings":{"threadId":"main"}}`)
+	s.personalAttachIdle(ctx)
+	ask := func(thread, want string) {
+		t.Helper()
+		*sent = nil
+		if err := s.phoneQuestion(ctx, thread, "r", "", "Which one?"); err != nil {
+			t.Fatal(err)
+		}
+		if got := strings.Join(*sent, "\n"); got != "question|"+want+"|Which one?|r" {
+			t.Errorf("%s: sent %q, want the title %q", thread, got, want)
+		}
+	}
+	exec(`DELETE FROM bots`)
+	ask("main", "Alma")
+	exec(`INSERT INTO bots (id, slug, name, is_default, soul_path, created_at, updated_at) VALUES ('alma', 'alma', ' Mia ', 1, '', ` + at + `)`)
+	ask("main", "Mia")
+	ask("t1", "Deploy")
 }
 
 func TestG37bQuestionPushGo(t *testing.T) {

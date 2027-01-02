@@ -20,6 +20,7 @@
 import fs from 'fs';
 import path from 'path';
 
+import { activeTasksBlock } from './active-tasks';
 import { databaseService } from './database-sqlite';
 import { loadMoodContext, type MoodContext } from './mood-context';
 import { splitMood } from './mood-once';
@@ -467,7 +468,7 @@ DATE AWARENESS (CRITICAL):
 - Authoritative local date: ${currentDate}
 - Weekday: ${currentWeekday}
 - Timezone: ${userTimezone}
-When user says "today/yesterday/tomorrow/this year", you MUST anchor to this date. Never guess or hardcode an old year.`;
+When user says "today/yesterday/tomorrow/this year", you MUST anchor to this date. Never guess or hardcode an old year. This is only the clock: a date, timestamp or fact stated in the user's task or in the data it works on takes precedence, so use it as written and never replace it with today.`;
 
     const osName = f.platform === 'darwin' ? 'macOS' : f.platform === 'win32' ? 'Windows' : 'Linux';
 
@@ -711,7 +712,8 @@ Keep it casual and warm — you're getting to know your new owner, not running a
         (f.workspacePath ? `\n\nTHREAD ID - Your current thread ID is: ${f.threadId}. Use this when creating thread-specific files (e.g., .alma/todos-${f.threadId}.md).` : '') +
         parentThreadPrompt;
     const mood = plain ? { state: '', once: [] } : splitMood(emotionPrompt, fatiguePrompt, selfiePrompt);
-    const dynamicContext = `${dateReminder}${mood.state}${activeTasksPrompt}${fileMemoryContext}${threadNote}`;
+    const dynamicContext = `${dateReminder}${mood.state}${fileMemoryContext}${threadNote}`;
+    const once = [...mood.once, activeTasksBlock(activeTasksPrompt)];
 
     // An ACP agent: identity, system info, the persona files the user wrote
     // about themselves and their rules, and the alma CLI. Alma's own agent
@@ -730,7 +732,7 @@ Keep it casual and warm — you're getting to know your new owner, not running a
             ACP_ALMA_CLI_PROMPT +
             (f.poweredByAlma === true ? POWERED_BY_ALMA_PROMPT : '') +
             formatChannelBindingPrompt(f.channelBindingPrompt);
-        return { systemPrompt: acpPrompt, dynamicContext, fileMemoryContext };
+        return { systemPrompt: acpPrompt, dynamicContext, fileMemoryContext, once };
     }
 
     // Default to false since LLMs often generate incorrect Infographic DSL syntax
@@ -920,5 +922,5 @@ Any auto-retrieved "Relevant Memories" you were handed are only a small semantic
     if (f.poweredByAlma === true) systemPrompt += POWERED_BY_ALMA_PROMPT;
     systemPrompt += formatChannelBindingPrompt(f.channelBindingPrompt);
 
-    return { systemPrompt, dynamicContext, fileMemoryContext, ...(mood.once.length > 0 ? { once: mood.once } : {}) };
+    return { systemPrompt, dynamicContext, fileMemoryContext, once };
 }

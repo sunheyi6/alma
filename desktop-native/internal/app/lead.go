@@ -1176,6 +1176,10 @@ func leadAgentLabel(agent string) string {
 		return "Antigravity"
 	case "grok":
 		return "Grok Build"
+	case "codebuddy":
+		return "CodeBuddy Code"
+	case "dim":
+		return "Dim"
 	}
 	return agent
 }

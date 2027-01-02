@@ -46,6 +46,10 @@ type sbPersonal struct {
 	// group has rows, and the room she would grow into is theirs
 	// (Discord: ndemonctur).
 	small bool
+
+	// fresh: the server said which conversation is hers; launched: what
+	// Open at launch asks for was looked at (pers_topic.go).
+	fresh, launched bool
 }
 
 // persCardShown is whether her card is in the sidebar: over her main
@@ -148,6 +152,8 @@ func (a *App) sbPersonalFetch() {
 				a.sb.pers.id = id
 				a.sbTouch()
 			}
+			a.sb.pers.fresh = true
+			a.persLaunchStep() // pers_topic.go
 		})
 	}()
 }
@@ -243,8 +249,9 @@ func (a *App) sbPersonalCard(c *ui.Context, p *theme.Palette) {
 	// room as she grows rather than jumping. She grows under the Windows
 	// themes too (Discord: Alex); under POI's chrome she keeps her size:
 	// the ring alone says her conversation is open, and Pinned stays where
-	// it was (Discord: pseudoyu).
-	size := sbMascotSize * (1 + sbMascotGrow*card.AnimateWith(sbMascotGrowKey{}, boolf(active && w3Cur.poi == nil && !a.sb.pers.small), sbMascotGrowDur, sbMascotGrowEase))
+	// it was (Discord: pseudoyu). So it does with Keep her avatar the same
+	// size on (sbMascotSteady).
+	size := sbMascotSize * (1 + sbMascotGrow*card.AnimateWith(sbMascotGrowKey{}, boolf(active && w3Cur.poi == nil && !a.sb.pers.small && !a.sbMascotSteady()), sbMascotGrowDur, sbMascotGrowEase))
 	still := c.Preferences().ReduceMotion
 	if working && !still {
 		// The ring is the arc's track while she works.
@@ -367,8 +374,11 @@ const sbMascotSize = 2 * textSm * lhSm * 1.05
 // is smiling is read at each frame: read when the view was built, the
 // smile after a turn never ended for frames that only paint, and she drew
 // 30 a second until something rebuilt the view (Discord: ACAne0320).
-// Held still under ReduceMotion.
+// Held still under ReduceMotion. A picture chosen for her stands in her place.
 func (a *App) sbMascot(c *ui.Context, p *theme.Palette, working, hovered bool, size float32) {
+	if a.sbMascotPicture(c, p, size) {
+		return
+	}
 	if !mascotLoad() {
 		hdsBitmaps()
 		if icon := hdsAlmaIcon(); icon != nil {
@@ -414,6 +424,32 @@ func (a *App) sbMascot(c *ui.Context, p *theme.Palette, working, hovered bool, s
 	})
 }
 
+// sbMascotPicture draws the picture chosen for her in Settings > Bots & rooms,
+// false without one or while it can't be had (#387). The ring around it says
+// she is at work.
+func (a *App) sbMascotPicture(c *ui.Context, p *theme.Palette, size float32) bool {
+	bot := a.botDefault()
+	if bot == nil || bot.Avatar == nil {
+		return false
+	}
+	id := botAvatarPicture(*bot.Avatar)
+	if id == "" {
+		return false
+	}
+	a.botPicNeed(bot.Avatar)
+	img, coming := botPicture(id)
+	switch {
+	case img != nil:
+		// ForceRadius: round under a square theme too, as her ring is.
+		ui.Image(c.Key("sbMascotPic"), img).Size(size, size).Shrink(0).ForceRadius(size / 2).Background(mascotDisc(p)).Fit(ui.Cover)
+	case coming: // not her own face for the blink it takes to come
+		ui.Box(c.Key("sbMascotPic")).Size(size, size).Shrink(0).ForceRadius(size / 2).Background(mascotDisc(p))
+	default:
+		return false
+	}
+	return true
+}
+
 // mascotFPS is her frame rate: her motion is slow and small, so a calm
 // rate looks as smooth as the display's.
 const mascotFPS = 30
@@ -430,3 +466,10 @@ func mascotDisc(p *theme.Palette) ui.Color {
 	}
 	return ui.Hex("#e9e9ee")
 }
+
+// sbMascotSteadyPath is Settings → Chat's Keep her avatar the same size: the
+// list under her card stays where it is as her conversation opens, and the
+// ring alone says it is open (GitHub: #1734, AndreiKopylov).
+const sbMascotSteadyPath = "chat.sidebarAlmaSteady"
+
+func (a *App) sbMascotSteady() bool { return a.settingAt(sbMascotSteadyPath) == true }

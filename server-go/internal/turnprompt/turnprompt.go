@@ -157,6 +157,20 @@ type Prompt struct {
 	Once []string `json:"once,omitempty"`
 }
 
+// NoTasksBlock is the tasks' once block with none open.
+const NoTasksBlock = "<active_tasks>\nACTIVE TASKS — No ongoing tasks.\n</active_tasks>"
+
+// activeTasksBlock is active-tasks.ts's: the open tasks as a once block, so a
+// list that has not changed is in the history one time and not in every turn
+// (X: @ycyc0421). A task's own text cannot end the block.
+func activeTasksBlock(prompt string) string {
+	tasks := strings.TrimLeftFunc(prompt, jsonx.IsJSSpace)
+	if tasks == "" {
+		return NoTasksBlock
+	}
+	return "<active_tasks>\n" + strings.ReplaceAll(tasks, "</active_tasks>", "&lt;/active_tasks&gt;") + "\n</active_tasks>"
+}
+
 var weekdays = [...]string{"Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"}
 
 func pad2(n int) string {
@@ -256,7 +270,7 @@ func Assemble(f *Facts) Prompt {
 		weekday +
 		"\n- Timezone: " +
 		tz +
-		"\nWhen user says \"today/yesterday/tomorrow/this year\", you MUST anchor to this date. Never guess or hardcode an old year."
+		"\nWhen user says \"today/yesterday/tomorrow/this year\", you MUST anchor to this date. Never guess or hardcode an old year. This is only the clock: a date, timestamp or fact stated in the user's task or in the data it works on takes precedence, so use it as written and never replace it with today."
 	systemInfo := "SYSTEM INFO - You are running on " + platformInfo + "." + workspaceInfo + christmas + dateAwareness
 	osName := "Linux"
 	switch f.Platform {
@@ -334,13 +348,13 @@ func Assemble(f *Facts) Prompt {
 	if !plain && !f.ACP {
 		moodText, once = splitMood(f.Mood.EmotionPrompt, f.Mood.FatiguePrompt, p.SelfiePrompt)
 	}
+	once = append(once, activeTasksBlock(p.ActiveTasksPrompt))
 	dynamic := dateReminder +
 		moodText +
-		p.ActiveTasksPrompt +
 		p.FileMemoryContext +
 		threadNote
 	if f.ACP {
-		return Prompt{SystemPrompt: acpHead(f, osName, scaffold, dateAwareness, soul), DynamicContext: dynamic, FileMemoryContext: p.FileMemoryContext}
+		return Prompt{SystemPrompt: acpHead(f, osName, scaffold, dateAwareness, soul), DynamicContext: dynamic, FileMemoryContext: p.FileMemoryContext, Once: once}
 	}
 	if f.InfographicEnabled && !f.Headless {
 		sp.WriteString("\n" + infographicText)

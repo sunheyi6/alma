@@ -20,6 +20,7 @@ import (
 	"unicode/utf16"
 
 	"github.com/yetone/alma/server-go/internal/jsonx"
+	"github.com/yetone/alma/server-go/internal/mdline"
 	"github.com/yetone/alma/server-go/internal/mobilepush"
 	"github.com/yetone/alma/server-go/internal/mobilerelay"
 	"github.com/yetone/alma/server-go/internal/nooutput"
@@ -106,6 +107,22 @@ func threadTitle(ctx context.Context, db *sql.DB, threadID string) (string, erro
 	return "Alma", nil
 }
 
+// notificationTitle names a phone notification: whoever answers in the
+// personal agent's main conversation (Alma, or the name she was given), the
+// conversation's own title everywhere else (X: @T_t__biu). Node's
+// notificationTitle.
+func (s *Server) notificationTitle(ctx context.Context, db *sql.DB, threadID string) (string, error) {
+	if main := s.mainThreadForBots(ctx); main == "" || main != threadID {
+		return threadTitle(ctx, db, threadID)
+	}
+	var name sql.NullString
+	err := db.QueryRowContext(ctx, `SELECT name FROM bots WHERE is_default = 1 LIMIT 1`).Scan(&name)
+	if n := jsonx.TrimJS(name.String); err == nil && n != "" {
+		return n, nil
+	}
+	return "Alma", nil
+}
+
 // phoneQuestion is firePhoneQuestionNotification: Node's while Node is up.
 func (s *Server) phoneQuestion(ctx context.Context, threadID, requestID, header, question string) error {
 	if !s.goPushes() {
@@ -121,7 +138,7 @@ func (s *Server) phoneQuestion(ctx context.Context, threadID, requestID, header,
 	if s.atDesk() {
 		return nil
 	}
-	title, err := threadTitle(ctx, db, threadID)
+	title, err := s.notificationTitle(ctx, db, threadID)
 	if err != nil {
 		return err
 	}
@@ -433,7 +450,8 @@ func replyText(ctx context.Context, db *sql.DB, messageID string) (string, error
 	return replyFinalTextFromParts(parts), nil
 }
 
-// silentReply reports whether the stored reply is nooutput.IsSilentReply.
+// silentReply reports whether the stored reply is nooutput.IsSilentReply, or
+// no reply at all but a compaction's row.
 func silentReply(ctx context.Context, db *sql.DB, messageID string) (bool, error) {
 	var msg, meta sql.NullString
 	err := db.QueryRowContext(ctx, `SELECT message, metadata FROM chat_messages WHERE id = ?`, messageID).Scan(&msg, &meta)
@@ -453,7 +471,8 @@ func silentReply(ctx context.Context, db *sql.DB, messageID string) (bool, error
 			md = nil
 		}
 	}
-	return nooutput.IsSilentReply(m, md), nil
+	mo, _ := jsonx.AsObject(md)
+	return compactionRow(mo) || nooutput.IsSilentReply(m, md), nil
 }
 
 // isLeadChildThread reports whether threadID is a Lead child Alma session
@@ -511,7 +530,7 @@ func (s *Server) replyNotifyGo(ctx context.Context, db *sql.DB, threadID, messag
 	if silent, err := silentReply(ctx, db, messageID); err != nil || silent {
 		return err
 	}
-	preview := collapseJS(overview)
+	preview := mdline.All(overview)
 	if preview != "" {
 		preview = previewClamp(preview)
 	} else {
@@ -522,7 +541,7 @@ func (s *Server) replyNotifyGo(ctx context.Context, db *sql.DB, threadID, messag
 		if text == "" {
 			return nil // tool-calls-only turn
 		}
-		preview = previewClamp(collapseJS(firstParagraph(text)))
+		preview = previewClamp(mdline.Opening(text))
 	}
 	if preview == "" || nooutput.IsWholeSentinel(preview) {
 		return nil
@@ -534,7 +553,7 @@ func (s *Server) replyNotifyGo(ctx context.Context, db *sql.DB, threadID, messag
 			return err
 		}
 	}
-	title, err := threadTitle(ctx, db, threadID)
+	title, err := s.notificationTitle(ctx, db, threadID)
 	if err != nil {
 		return errReplyNotifyNode
 	}

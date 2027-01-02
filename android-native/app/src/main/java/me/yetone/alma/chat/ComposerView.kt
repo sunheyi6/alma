@@ -78,6 +78,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.preferKeepClear
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -154,6 +155,8 @@ import me.yetone.alma.design.Motion
 import me.yetone.alma.design.LocalReduceMotion
 import me.yetone.alma.personal.BotNewChat
 import me.yetone.alma.personal.BotProfile
+import me.yetone.alma.personal.BotTopics
+import me.yetone.alma.personal.topicBot
 import me.yetone.alma.personal.LocalPersonalChat
 import me.yetone.alma.design.Sym
 import me.yetone.alma.design.Sys
@@ -441,9 +444,11 @@ fun ComposerView(model: ThreadModel, placeholder: String? = null, more: () -> Li
     val showOptimize = hold == null && !tapDictating && !handsFree &&
         (promptOptimizer.isOptimizing || !textBlank && app?.settings?.shows(Feature.PromptOptimize) != false)
     val showOptimizeUndo = hold == null && !tapDictating && !handsFree && promptOptimizer.canUndo
-    val trailingAccessoryDp = (if (showOptimize) 30.dp else 0.dp) +
-        (if (showOptimizeUndo) 30.dp else 0.dp) +
-        (if (fieldMic) 30.dp else 0.dp)
+    // Over the tools row the last of them stands on the middle of Send, not
+    // past it to the right (X: @LockUrLep).
+    val trailingInset = if (tools) (ComposerTools.sendSize - 30.dp) / 2 else 0.dp
+    val trailingAccessoryDp = listOf(showOptimize, showOptimizeUndo, fieldMic).count { it }
+        .let { if (it == 0) 0.dp else 30.dp * it + trailingInset }
     LaunchedEffect(holdNote) {
         if (holdNote != null) {
             delay(3000)
@@ -722,7 +727,9 @@ fun ComposerView(model: ThreadModel, placeholder: String? = null, more: () -> Li
         Haptics.impact(Haptics.Impact.Light)
         app.scope.launch {
             try {
-                val tid = BotNewChat.start(app, bot, draft)
+                // In a topic the new one takes the topic's place, never the bot's main chat's.
+                val topic = app.bots.topicBot(model.threadId) != null
+                val tid = if (topic) BotTopics.start(app, bot, replacing = model.threadId, draft = draft) else BotNewChat.start(app, bot, draft)
                 text = ""
                 tokens = emptyList()
                 if (draftKey != null) {
@@ -1021,6 +1028,17 @@ fun ComposerView(model: ThreadModel, placeholder: String? = null, more: () -> Li
         }
     }
 
+    /** A hold that failed, at the start or after the release: the panel goes
+     *  and the reason stands above the field for a moment. */
+    fun sayWhyFailed(): Boolean {
+        val failed = dictation.state as? me.yetone.alma.artifacts.Dictation.State.Failed ?: return false
+        hold = null
+        holdNote = failed.message
+        dictation.dismissFailure()
+        Haptics.notify(Haptics.Notify.Error)
+        return true
+    }
+
     /** Let go on Polish: the computer's model cleans the words up
      *  (POST /api/dictation/polish), the panel saying so; a tap on it, 20s
      *  or a Mac without it puts the words in as said. */
@@ -1030,7 +1048,7 @@ fun ComposerView(model: ThreadModel, placeholder: String? = null, more: () -> Li
         scope.launch {
             val words = dictation.finish()
             dictation.takeRecording()?.file?.delete()
-            if (hold != HoldPhase.Sending) return@launch
+            if (hold != HoldPhase.Sending || sayWhyFailed()) return@launch
             if (words.isEmpty()) { hold = null; return@launch }
             holdSettled = words
             holdPolishing = true
@@ -1074,13 +1092,7 @@ fun ComposerView(model: ThreadModel, placeholder: String? = null, more: () -> Li
         val outcome = HoldToTalk.outcome(finalAim, heldMs)
         holdAim = HoldToTalk.Aim.None
         // Couldn't listen (no model, no recognizer): say why, briefly.
-        (dictation.state as? me.yetone.alma.artifacts.Dictation.State.Failed)?.let { f ->
-            hold = null
-            holdNote = f.message
-            dictation.dismissFailure()
-            Haptics.notify(Haptics.Notify.Error)
-            return
-        }
+        if (sayWhyFailed()) return
         when (outcome) {
             HoldToTalk.Outcome.Send, HoldToTalk.Outcome.Tap -> {
                 hold = HoldPhase.Sending
@@ -1088,6 +1100,7 @@ fun ComposerView(model: ThreadModel, placeholder: String? = null, more: () -> Li
                     val words = dictation.finish()
                     val rec = dictation.takeRecording()
                     if (hold != HoldPhase.Sending) { rec?.file?.delete(); return@launch }
+                    if (sayWhyFailed()) { rec?.file?.delete(); return@launch }
                     hold = null
                     // Nothing heard, nothing sent; a short one may have
                     // been after Paste.
@@ -1111,7 +1124,7 @@ fun ComposerView(model: ThreadModel, placeholder: String? = null, more: () -> Li
                 scope.launch {
                     val words = dictation.finish()
                     dictation.takeRecording()?.file?.delete()
-                    if (hold != HoldPhase.Sending) return@launch
+                    if (hold != HoldPhase.Sending || sayWhyFailed()) return@launch
                     hold = null
                     if (words.isEmpty()) return@launch
                     text = withHeard(words)
@@ -1152,7 +1165,7 @@ fun ComposerView(model: ThreadModel, placeholder: String? = null, more: () -> Li
             val s = async { runCatching { api.skills(path) }.getOrNull() }
             val p = async { runCatching { api.prompts() }.getOrNull() }
             val c = async { runCatching { api.pluginCommands() }.getOrNull() }
-            skills = s.await()?.filter { it.enabled } ?: emptyList()
+            skills = (s.await()?.filter { it.enabled } ?: emptyList()).also(ComposerSkills::learn)
             prompts = p.await() ?: emptyList()
             plugins = c.await() ?: emptyList()
             catalogTask = null
@@ -1198,6 +1211,8 @@ fun ComposerView(model: ThreadModel, placeholder: String? = null, more: () -> Li
             return
         }
         tokens = ComposerReferences.prune(tokens, new)
+        // A restored draft can name a skill (`<name>`): the list says which.
+        if (skills == null && '<' in new) loadCatalog()
         // Only what is before the caret: a blank being filled in has the rest
         // of its prompt after it. A selected blank is no place to look, and
         // text the field doesn't hold yet ends with the caret.
@@ -1267,7 +1282,6 @@ fun ComposerView(model: ThreadModel, placeholder: String? = null, more: () -> Li
         val (base, tail) = trigger?.around(text) ?: (text to "")
         val (head, rest) = ComposerSkills.toggle(skill, base, tail)
         putBefore(rest, head)
-        app.scope.launch { model.toggleSkill(skill.id) }
     }
 
     // A saved prompt is sent as the message. One with a {{blank}} stays in
@@ -1574,7 +1588,12 @@ fun ComposerView(model: ThreadModel, placeholder: String? = null, more: () -> Li
             val q = (tr as? ComposerTrigger.Slash)?.query ?: ""
             Box(Modifier.padding(top = 6.dp)) {
                 SlashMenu(
-                    q, skills, prompts, plugins, model.skillIds.toSet(), model.messages.size > 1,
+                    q, skills, prompts, plugins,
+                    (skills ?: emptyList()).filter { ComposerSkills.contains(text, it) }.map { it.id }.toSet(),
+                    model.messages.size > 1,
+                    onlySkills = onlySkills(skills, model.onlySkillIds),
+                    namesOnly = tr is ComposerTrigger.Slash && ComposerTrigger.glued(text, tr.start),
+                    onAllSkills = { Haptics.selection(); app.scope.launch { model.useAllSkills() } },
                     canNew = app.bots.dmBot(model.threadId) != null,
                     onSkill = ::pickSkill, onPrompt = ::pickPrompt, onPlugin = ::pickPlugin, onCompact = ::runCompact,
                     onNew = ::runNew,
@@ -1607,6 +1626,14 @@ fun ComposerView(model: ThreadModel, placeholder: String? = null, more: () -> Li
             active = hold != null, dictation = dictation, aim = holdAim,
             sending = hold == HoldPhase.Sending, polishing = holdPolishing, settledWords = holdSettled,
             targets = holdTargets, onSkipPolish = { placePolished(null) },
+            // The computer still working the words out, and the reader done waiting.
+            onStopWaiting = {
+                if (hold == HoldPhase.Sending && !holdPolishing) {
+                    Haptics.selection()
+                    dictation.cancel()
+                    hold = null
+                }
+            },
         )
         AnimatedVisibility(handsFree && hold == null && dictation.state != me.yetone.alma.artifacts.Dictation.State.Idle, enter = enterBottom, exit = exitBottom) {
             me.yetone.alma.artifacts.DictationPill(
@@ -1647,6 +1674,8 @@ fun ComposerView(model: ThreadModel, placeholder: String? = null, more: () -> Li
                 .padding(start = Theme.Spacing.gutter, end = Theme.Spacing.gutter, bottom = 8.dp,
                     top = if (attachments.isEmpty() && model.editing == null && model.replying == null) 6.dp else 0.dp)
                 .heightIn(min = 52.dp)
+                // Android moves a computer's Picture in Picture off it.
+                .preferKeepClear()
                 .christmasPile(barRadius) { model.hasStocking }
                 .personalGlass(capsule)
                 .border(1.5.dp, Theme.accent.copy(alpha = strokeAlpha), capsule)
@@ -1775,7 +1804,7 @@ fun ComposerView(model: ThreadModel, placeholder: String? = null, more: () -> Li
                 // right beside the mic at the field's end.
                 if (showOptimize || showOptimizeUndo || fieldMic) {
                     Row(
-                        Modifier.align(Alignment.BottomEnd),
+                        Modifier.align(Alignment.BottomEnd).padding(end = trailingInset),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         if (showOptimizeUndo) {
@@ -1790,7 +1819,7 @@ fun ComposerView(model: ThreadModel, placeholder: String? = null, more: () -> Li
                                     }
                                     .semantics { contentDescription = L10n.tr("Undo optimization") },
                                 contentAlignment = Alignment.Center,
-                            ) { Sym("arrow.uturn.backward", sysFont(15), Theme.Personal.ink.copy(alpha = 0.55f)) }
+                            ) { Sym("arrow.uturn.backward", sysFont(17), Theme.Personal.ink.copy(alpha = 0.55f)) }
                         }
                         if (showOptimize) {
                             val running = promptOptimizer.isOptimizing
@@ -1824,7 +1853,7 @@ fun ComposerView(model: ThreadModel, placeholder: String? = null, more: () -> Li
                                 if (running) {
                                     me.yetone.alma.design.Spinner(me.yetone.alma.design.SpinnerSize.mini, Theme.Personal.ink.copy(alpha = 0.7f))
                                 } else {
-                                    Sym("sparkles", sysFont(15), Theme.Personal.ink.copy(alpha = 0.55f))
+                                    Sym("sparkles", sysFont(17), Theme.Personal.ink.copy(alpha = 0.55f))
                                 }
                             }
                         }
@@ -1852,7 +1881,7 @@ fun ComposerView(model: ThreadModel, placeholder: String? = null, more: () -> Li
                                         onClick { dictate(); true }
                                     },
                                 contentAlignment = Alignment.Center,
-                            ) { if (hold == null) Sym("mic", sysFont(15), Theme.Personal.ink.copy(alpha = 0.55f)) }
+                            ) { if (hold == null) Sym("mic", sysFont(17), Theme.Personal.ink.copy(alpha = 0.55f)) }
                         }
                     }
                 }
@@ -2254,7 +2283,7 @@ private fun AttachmentThumb(attachment: ComposerAttachment, lightbox: Lightbox?,
             ) {
                 Sym(FileKind.of(attachment.filename, false).symbol, IosFont.title3, Theme.accent)
                 Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    T(attachment.filename, IosFont.caption.medium, Theme.Text.primary, maxLines = 1)
+                    T(attachment.filename, IosFont.caption.medium, Theme.Text.primary, maxLines = 1, verbatim = true)
                     T(me.yetone.alma.support.ByteCount.file(k.bytes.toLong()), IosFont.caption2, Sys.secondaryLabel)
                 }
             }

@@ -101,14 +101,36 @@ struct AgentPaneView: View {
     struct PaneHere: Equatable {
         var pane: HerdrPane
         var name: String
-        var workspace: String?
+        var workspace: Space?
+        /// The other computer the pane runs on (HerdrWorkspace.machine).
+        var machine: String?
+    }
+
+    /// The pane's workspace as the title shows it: its name after its mark.
+    struct Space: Equatable {
+        var title: String
+        /// The project's own logo, as this computer's Alma found it.
+        var icon: UIImage?
+        var letter: String
+
+        init(_ ws: HerdrWorkspace, icons: [String: UIImage]) {
+            title = ws.title
+            icon = ws.ids.lazy.compactMap { icons[$0] }.first
+            letter = WorkspaceFace.letter(ws.label)
+        }
     }
 
     private var paneHere: PaneHere? {
         let app = app, computer = computer, paneID = paneID
         return here("\(computer ?? "")|\(paneID)") {
-            guard let s = app.agents(on: computer)?.snapshot, let pane = s.pane(paneID) else { return nil }
-            return PaneHere(pane: pane, name: s.name(of: pane), workspace: s.workspace(pane.workspaceID)?.title)
+            guard let agents = app.agents(on: computer) else { return nil }
+            let s = agents.snapshot
+            guard let pane = s.pane(paneID) else { return nil }
+            let ws = s.workspace(pane.workspaceID)
+            // The logos of the pane's own computer: two computers'
+            // workspaces can have the same id.
+            return PaneHere(pane: pane, name: s.name(of: pane),
+                            workspace: ws.map { Space($0, icons: agents.workspaceIcons) }, machine: ws?.machine)
         }
     }
 
@@ -119,10 +141,18 @@ struct AgentPaneView: View {
         return pane.displayName
     }
 
-    /// The title of the pane's workspace.
-    private func workspaceTitle(of pane: HerdrPane) -> String? {
+    /// The pane's workspace, by its name and mark.
+    private func workspace(of pane: HerdrPane) -> Space? {
         if let h = paneHere, h.pane.id == pane.id { return h.workspace }
         if let h = lastHere, h.pane.id == pane.id { return h.workspace }
+        return nil
+    }
+
+    /// The other computer the pane runs on, where its files go and its
+    /// pictures are read (postmortem/798).
+    private func machine(of pane: HerdrPane) -> String? {
+        if let h = paneHere, h.pane.id == pane.id { return h.machine }
+        if let h = lastHere, h.pane.id == pane.id { return h.machine }
         return nil
     }
 
@@ -155,6 +185,7 @@ struct AgentPaneView: View {
                 if let h { lastPane = h.pane; lastHere = h }
                 // Open on screen, a finished agent has been read.
                 agentsHere?.markRead(paneID)
+                if let at = computer ?? app.pairing?.id { app.inbox.seen(computer: at, key: "herdr:" + HerdrScope.local(paneID)) }
             }
             // A chat a card started: its title menu opens the board. Boards
             // are the computer on screen's.
@@ -174,6 +205,7 @@ struct AgentPaneView: View {
                 switch current {
                 case .chat:
                     AgentChatView(agents: agents, pane: pane, lead: lead, rail: rail, findRequest: findRequest, fileQuote: $fileQuote, sideBack: $sideBack) { withAnimation(Motion.snappy) { mode = .screen } }
+                        .topVeil(Theme.Surface.background)
                         .id(pane.id).transition(.opacity)
                         // A tapped link opens in the phone's browser; the
                         // message's long-press menu can open it on the
@@ -183,6 +215,7 @@ struct AgentPaneView: View {
                 case .screen: AgentScreenView(agents: agents, pane: pane, focusInput: mode == .screen, paneSize: $screenPaneSize, rail: rail, selectRequest: screenSelect).id(pane.id).transition(.opacity)
                 }
             }
+            .environment(\.herdrMachine, machine(of: pane))
             .background(Theme.Surface.background.ignoresSafeArea())
             .modifier(RailTitleStrip(on: rail))
             .background(RailProbe(rail: $rail))
@@ -305,7 +338,7 @@ struct AgentPaneView: View {
                 }
             }
             #endif
-            .sheet(item: $dock) { dock in
+            .pageSheet(item: $dock) { dock in
                 AgentDockSheet(model: dock, title: pane.cwd.map { ($0 as NSString).lastPathComponent } ?? String(localized: "Files"), tab: dockTab)
                     .environment(\.herdrComputer, computer)
                     // Only a pane with a chat has a composer to take it.
@@ -577,7 +610,7 @@ extension AgentPaneView {
     /// leaves some out.
     private func shownApps(_ pane: HerdrPane) -> [AgentApp] {
         AgentApp.allCases.filter { a in
-            (!a.needsFolder || pane.cwd != nil) && (a != .desktop || app.hasScreen(on: computer)) && (a.feature.map(app.settings.shows) ?? true)
+            (!a.needsFolder || pane.cwd != nil) && (a != .terminal || machine(of: pane) == nil) && (a != .desktop || app.hasScreen(on: computer)) && (a.feature.map(app.settings.shows) ?? true)
         }
     }
 
@@ -622,7 +655,8 @@ extension AgentPaneView {
         Haptics.selection()
         guard let backend = app.backend(on: computer) else { return }
         dockTab = tab
-        dock = AgentDockModel(paneID: paneID, cwd: agentsHere?.snapshot.pane(paneID)?.cwd ?? lastPane?.cwd,
+        let pane = agentsHere?.snapshot.pane(paneID) ?? lastPane
+        dock = AgentDockModel(paneID: paneID, cwd: pane?.cwd, machine: pane.flatMap(machine(of:)),
                               backend: backend, chat: agentsHere?.chatModel(for: paneID))
     }
 
@@ -783,8 +817,8 @@ extension AgentPaneView {
                         .animation(Motion.snappy, value: pane.agentStatus)
                         .layoutPriority(1)
                 }
-                if let ws = workspaceTitle(of: pane) {
-                    TitleToken(ws, systemImage: "folder.fill")
+                if let ws = workspace(of: pane) {
+                    TitleToken(text: ws.title) { WorkspaceMark(icon: ws.icon, letter: ws.letter) }
                 }
                 AgentGlyph(agent: pane.agent)
                 if let mode = pane.effectivePermissionMode { PermissionMark(mode: mode) }
@@ -1083,6 +1117,7 @@ private struct SessionMissText: View {
 private struct AgentChatView: View {
     @AppEnvironment private var app
     @Environment(\.herdrComputer) private var computer
+    @Environment(\.herdrMachine) private var machine
     @Environment(\.scenePhase) private var scenePhase
     @Environment(Lightbox.self) private var lightbox: Lightbox?
     @Environment(\.openURL) private var openURL
@@ -1216,6 +1251,7 @@ private struct AgentChatView: View {
             let firstLoadedUserId: String?
             let runs: CommandRuns
             let cites: [String: [Cite]]
+            let sentPaths: Set<String>
             let settledStepSig: String
         }
 
@@ -1291,6 +1327,11 @@ private struct AgentChatView: View {
             let allForCites = sending.isEmpty ? items : (items + sending)
             var cites = HerdrQuote.cites(in: allForCites, paneID: paneID)
             if let old = cached?.cites, old == cites { cites = old }
+            var sentPaths = Set<String>()
+            for item in items {
+                for sent in item.tool?.sent ?? [] { sentPaths.insert(sent.path) }
+            }
+            if let old = cached?.sentPaths, old == sentPaths { sentPaths = old }
             let settledStepSig: String = {
                 let trailingID = working ? (liveGroups.last ?? olderGroups.last)?.id : nil
                 var count = 0
@@ -1325,6 +1366,7 @@ private struct AgentChatView: View {
                 firstLoadedUserId: firstLoadedUserId,
                 runs: runs,
                 cites: cites,
+                sentPaths: sentPaths,
                 settledStepSig: settledStepSig
             )
             lastItems = items
@@ -1525,6 +1567,13 @@ private struct AgentChatView: View {
             }
             .padding(.horizontal, Theme.Spacing.gutter)
             .transition(.floatUp)
+        }
+    }
+
+    /// The pictures the lightbox pages through, under the URLs the rows draw them from.
+    private func setGallery() {
+        lightbox?.gallery = { [model, machine] in
+            model.items.flatMap { $0.imageURLs(machine: machine) + $0.sentImageURLs(pane: model.paneID) }
         }
     }
 
@@ -1974,7 +2023,8 @@ private struct AgentChatView: View {
         }
         // The new process writes to the same session; read it promptly.
         .onChange(of: restart?.phase) { model.nudge() }
-        .onAppear { [model] in lightbox?.gallery = { model.items.flatMap { $0.imageURLs + $0.sentImageURLs(pane: model.paneID) } } }
+        .onAppear { setGallery() }
+        .onChange(of: machine) { setGallery() }
         #if DEBUG
         .task {
             guard ProcessInfo.processInfo.environment["ALMA_DEV_HERDR_PICKER_TICK"] == "1" else { return }
@@ -2118,6 +2168,9 @@ private struct AgentChatView: View {
         let original = model.items.first { $0.id == messageID }?.text ?? ""
         let working = pane.agentStatus == .working
         resending = true
+        // As the composer sends: shown at once, the old turn gone. It is
+        // back when the conversation didn't go (AgentRedo.swift).
+        let shown = model.redo(messageID, as: edited ?? AgentQueuedStack.display(original))
         followToEnd()
         Task {
             defer { resending = false }
@@ -2130,6 +2183,7 @@ private struct AgentChatView: View {
                     try await HerdrRewind.rewind(agents.backend, pane: pane.id, message: messageID, mode: .conversation)
                 }
             } catch {
+                model.unsend(shown)
                 Haptics.notify(.error)
                 if let edited {
                     giveBack(edited, because: error.localizedDescription)
@@ -2138,12 +2192,12 @@ private struct AgentChatView: View {
                 }
                 return
             }
+            let text = edited ?? AgentQueuedStack.display(done.text.isEmpty ? original : done.text)
+            model.wentBack(shown, text)
             // The chat goes on in a cut session; the stream says so.
             model.nudge()
-            let text = edited ?? AgentQueuedStack.display(done.text.isEmpty ? original : done.text)
             guard !text.isEmpty else { return }
-            // As the composer sends: shown at once, taken back only when it surely never went.
-            let shown = model.send(text)
+            // Taken back only when it surely never went.
             let outcome: HerdrSendOutcome
             do {
                 outcome = .of(try await HerdrResend.retrying(while: HerdrResend.notReady) { try await agents.prompt(pane, text) })
@@ -2579,11 +2633,14 @@ private struct AgentChatView: View {
             arrivals: model.arrivals,
             paneID: model.paneID,
             computer: computer,
+            machine: machine,
             openURL: openURL,
             openOnComputer: openOnComputer,
             runs: derived.runs,
             cites: derived.cites,
             turnUsers: derived.turnUsers,
+            folder: pane.cwd,
+            sentPaths: derived.sentPaths,
             quote: actions.onQuote,
             rewind: rewindable ? actions.onRewind : nil,
             edit: rewindable ? actions.onEdit : nil,
@@ -2607,7 +2664,7 @@ private struct AgentChatView: View {
                 railGrip: railGrip,
                 railHeld: railHeld,
                 showsIndicator: marks.count <= 1 || finding,
-                onLoadEarlier: { loadOlder() },
+                onLoadEarlier: { await loadOlder() },
                 onFollowChanged: { if following != $0 { following = $0 } },
                 onAtBottomChanged: { if atBottom != $0 { atBottom = $0 } },
                 onDragBegan: {
@@ -2632,7 +2689,9 @@ private struct AgentChatView: View {
         .devRippleTimer { ripple = SendRipple(id: ripple.id &+ 1, origin: CGPoint(x: composerFrame.midX, y: composerFrame.minY)) }
         .onChange(of: model.chatSending.map(\.id)) { old, new in
             turnOpeners.formIntersection(new)
-            if !turnWorking { turnOpeners.formUnion(Set(new).subtracting(old)) }
+            // One sent again opens a turn too: the one at work is gone.
+            let opens = turnWorking ? model.redoing.map { [$0] } ?? [] : new
+            turnOpeners.formUnion(Set(opens).subtracting(old))
         }
         .task(id: settledStepSig) {
             try? await Task.sleep(for: .milliseconds(60))
@@ -2663,7 +2722,7 @@ private struct AgentChatView: View {
             if let first = model.items.first?.id { list.scroll(to: first, fraction: 0, animated: false) }
             for _ in 0..<n {
                 try? await Task.sleep(for: .seconds(3))
-                loadOlder()
+                _ = await loadOlder()
             }
         }
         #endif
@@ -2964,7 +3023,7 @@ private struct AgentChatView: View {
         let items = Array(model.items)
         let cites = derivedCache.cachedCites(items: items, paneID: model.paneID)
             ?? HerdrQuote.cites(in: items, paneID: model.paneID)
-        findHits = AgentFind.hits(findQuery, in: model.items, cites: cites, cache: findCache)
+        findHits = AgentFind.hits(findQuery, in: model.items, cites: cites, folder: pane.cwd, cache: findCache)
         if !queryChanged, let prev {
             if let i = findHits.firstIndex(where: { $0.item == prev.item && $0.line == prev.line && $0.occ == prev.occ })
                 ?? findHits.lastIndex(where: { $0.item == prev.item }) {
@@ -3010,7 +3069,12 @@ private struct AgentChatView: View {
         Task { @MainActor in
             for _ in 0..<20 {
                 let before = model.olderCount
-                await model.loadOlder(backend)
+                if model.loadingOlder {
+                    // One on its way already, asked for by the list.
+                    while model.loadingOlder { try? await Task.sleep(for: .milliseconds(50)) }
+                } else {
+                    await model.loadOlder(backend)
+                }
                 // Gone from the page, or the page didn't come.
                 guard finding, model.olderCount != before else { break }
                 refind(queryChanged: false)
@@ -3045,11 +3109,11 @@ private struct AgentChatView: View {
     }
 
     /// Loads the page before the first row. The list keeps the rows on
-    /// screen where they are as it lands above them.
-    private func loadOlder() {
-        let backend = agents.backend
-        guard model.hasOlder, !model.loadingOlder else { return }
-        Task { await model.loadOlder(backend) }
+    /// screen where they are as it lands above them. False: it didn't come,
+    /// or the find bar is going through the earlier ones itself.
+    private func loadOlder() async -> Bool {
+        guard !findLoading else { return false }
+        return await model.loadOlder(agents.backend)
     }
 }
 
@@ -3998,7 +4062,7 @@ private struct AgentPromptBanner: View {
                 }
                 .scrollBounceBehavior(.basedOnSize)
                 .layoutValue(key: PromptCardScrolls.self, value: 2)
-                if editing == nil, let label = prompt.submit.flatMap({ prompt.cursor != nil ? $0.label : nil }) ?? (prompt.submitsByEnter ? String(localized: "Submit") : nil) {
+                if editing == nil, let label = prompt.submitLabel ?? (prompt.submitsByEnter ? String(localized: "Submit") : nil) {
                     submitButton(label, in: prompt, ready: prompt.options.contains { o in
                         guard let sc = o.checked else { return false }
                         return pendingChecks[o.number] ?? sc
@@ -4262,18 +4326,32 @@ private struct AgentPromptBanner: View {
     /// the option's own keys when it has them (agy's approval panel), a
     /// pause between their groups.
     private func press(_ number: String, row: Int, in prompt: PendingPrompt) async throws {
-        if let keys = prompt.keys(of: number), !keys.isEmpty {
-            for (i, group) in keys.enumerated() {
-                if i > 0 { try await Task.sleep(for: .milliseconds(700)) }
-                try await agents.sendKeys(pane, group)
-            }
-            return
-        }
+        if let keys = prompt.keys(of: number), !keys.isEmpty { return try await send(keys) }
         if let steps = prompt.steps(to: row) {
             try await agents.sendKeys(pane, Self.move(steps) + ["enter"])
         } else {
             try await agents.sendText(pane, number)
         }
+    }
+
+    private func send(_ keys: [[String]]) async throws {
+        for (i, group) in keys.enumerated() {
+            if i > 0 { try await Task.sleep(for: .milliseconds(700)) }
+            try await agents.sendKeys(pane, group)
+        }
+    }
+
+    /// The user's words in the field the option opens (Dim's "Type your own
+    /// answer"), in place of what it holds, and sent.
+    private func fill(_ field: PendingPrompt.Write, of option: PendingPrompt.Option, with words: String) async throws {
+        if let keys = option.keys {
+            try await send(keys)
+            try await Task.sleep(for: .milliseconds(300))
+        }
+        if field.erase > 0 { try await agents.sendKeys(pane, Array(repeating: "backspace", count: field.erase)) }
+        try await agents.sendText(pane, words)
+        try await Task.sleep(for: .milliseconds(300))
+        try await send(field.done)
     }
 
     /// Ticks the box on `row`: Enter, or Space where the keys under the
@@ -4370,6 +4448,24 @@ private struct AgentPromptBanner: View {
             guard let now = await confirm(seen) else { return }
             let i = Self.index(index, of: seen, in: now)
             let option = now.options[i]
+            if let field = option.write {
+                withAnimation(Motion.bouncy) { chosen = option.number }
+                do {
+                    try await fill(field, of: option, with: words)
+                } catch {
+                    withAnimation(Motion.snappy) {
+                        chosen = nil
+                        failure = error.localizedDescription
+                        // Another tap on the row brings the words back.
+                        draft = words
+                        draftFor = seen.options[index].number
+                    }
+                    Haptics.notify(.error)
+                }
+                try? await Task.sleep(for: .milliseconds(300))
+                await reread()
+                return
+            }
             if option.isWriteIn {
                 guard await openWriteIn(i, in: now) else {
                     withAnimation(Motion.snappy) {
@@ -4417,9 +4513,9 @@ private struct AgentPromptBanner: View {
             Task {
                 if let now = await confirm(seen) {
                     // agy's: Enter answers from any row; else Enter on the Submit row.
-                    let keys = now.submitsByEnter ? ["enter"] : now.submit.flatMap { now.steps(to: $0.row) }.map { Self.move($0) + ["enter"] }
+                    let keys = now.submitKeys ?? (now.submitsByEnter ? [["enter"]] : now.submit.flatMap { now.steps(to: $0.row) }.map { [Self.move($0) + ["enter"]] })
                     if let keys {
-                        try? await agents.sendKeys(pane, keys)
+                        try? await send(keys)
                         try? await Task.sleep(for: .milliseconds(400))
                         await reread()
                     }
@@ -4624,6 +4720,8 @@ struct AgentComposer: View, Equatable {
     let pane: HerdrPane
     /// The paired computer the pane is on, for its kept draft.
     @Environment(\.herdrComputer) private var computer
+    /// The other computer it runs on, where what is attached goes.
+    @Environment(\.herdrMachine) private var machine
     private var mac: String? { computer ?? MacScope.current }
     /// Where a message shows the moment it's sent.
     var chat: AgentChatModel? = nil
@@ -5346,7 +5444,7 @@ struct AgentComposer: View, Equatable {
             attachments[i].thumbnail = video.thumbnail
             attachments[i].name = video.name
             attachment = attachments[i]
-            let path = try await agents.upload(file: video.url, mimeType: "video/mp4", name: video.name)
+            let path = try await agents.upload(file: video.url, mimeType: "video/mp4", name: video.name, machine: machine)
             uploaded(attachment.id, path)
         } catch {
             dropped(attachment.id)
@@ -5386,7 +5484,10 @@ struct AgentComposer: View, Equatable {
     /// Without the picture the tile has the file's name.
     private func fetchPicture(_ a: Attachment) async {
         guard let path = a.path else { return }
-        let picture = await ImageCache.shared.image(for: HerdrMedia.url(for: path), api: app?.api(on: computer))
+        var picture: UIImage?
+        for url in [HerdrMedia.url(for: path, machine: machine)] + HerdrMedia.fallback(for: path, machine: machine) where picture == nil {
+            picture = await ImageCache.shared.image(for: url, api: app?.api(on: computer))
+        }
         guard !Task.isCancelled else { return }
         func got(_ list: inout [Attachment]) {
             guard let i = list.firstIndex(where: { $0.id == a.id }) else { return }
@@ -5402,7 +5503,7 @@ struct AgentComposer: View, Equatable {
         attachments.append(attachment)
         Haptics.selection()
         do {
-            let path = try await agents.upload(body, mimeType: mime, name: name)
+            let path = try await agents.upload(body, mimeType: mime, name: name, machine: machine)
             uploaded(attachment.id, path)
         } catch {
             dropped(attachment.id)
@@ -5671,8 +5772,8 @@ struct AgentComposer: View, Equatable {
         return ["model", "compact"].filter(names.contains)
     }
 
-    /// OpenCode's model is the computer's to switch; its /compact is not.
-    private var canCompact: Bool { pane.agent != "opencode" && modelPicker != nil || quickCommands.contains("compact") }
+    /// OpenCode's and Dim's model is the computer's to switch; their /compact is not.
+    private var canCompact: Bool { !AgentPickerState.hostSwitches(pane.agent) && modelPicker != nil || quickCommands.contains("compact") }
 
     /// What More holds: what the chat can do beyond a message.
     private var moreItems: [AttachMenuItem] {
@@ -5922,9 +6023,7 @@ struct RailProbe: UIViewRepresentable {
 
     @MainActor
     static var activeWindow: UIWindow? {
-        let windows = UIApplication.shared.connectedScenes
-            .compactMap { $0 as? UIWindowScene }
-            .flatMap(\.windows)
+        let windows = AppScenes.mains.flatMap(\.windows)
         return windows.first(where: \.isKeyWindow) ?? windows.first
     }
 

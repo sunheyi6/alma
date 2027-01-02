@@ -321,10 +321,10 @@ func copyKey(o *jsonx.Object, to string, from *jsonx.Object, k string) {
 	}
 }
 
-// readText is `(await call('terminal.read', ...))?.text`: ok false when the
-// read failed or answered nothing.
-func (s *CoreSource) readText(address string, timeout time.Duration) (string, bool) {
-	r, err := s.client.Call("terminal.read", obj("terminal", address, "lines", 0.0), timeout)
+// readTextLines is `(await call('terminal.read', { terminal, lines }))?.text`:
+// ok false when the read failed or answered nothing.
+func (s *CoreSource) readTextLines(address string, lines int, timeout time.Duration) (string, bool) {
+	r, err := s.client.Call("terminal.read", obj("terminal", address, "lines", float64(lines)), timeout)
 	if err != nil || r == nil {
 		return "", false
 	}
@@ -332,10 +332,20 @@ func (s *CoreSource) readText(address string, timeout time.Duration) (string, bo
 	return text, true
 }
 
+// readText is `(await call('terminal.read', ...))?.text`: ok false when the
+// read failed or answered nothing.
+func (s *CoreSource) readText(address string, timeout time.Duration) (string, bool) {
+	return s.readTextLines(address, 0, timeout)
+}
+
 // screenText is screenText: the pane's screen as text; ok false when it
 // can't be read.
 func (s *CoreSource) screenText(pane string) (string, bool) {
 	return s.readText(pane, 3*time.Second)
+}
+
+func (s *CoreSource) screenTextLines(pane string, lines int) (string, bool) {
+	return s.readTextLines(pane, lines, 3*time.Second)
 }
 
 func (s *CoreSource) paneRead(p *jsonx.Object, pane string, timeout time.Duration) (any, error) {
@@ -395,6 +405,26 @@ func (s *CoreSource) paneRead(p *jsonx.Object, pane string, timeout time.Duratio
 }
 
 func (s *CoreSource) paneSendKeys(p *jsonx.Object, pane string, timeout time.Duration) (any, error) {
+	twice := s.stopsOnTwoEscs(pane, val(p, "keys"))
+	r, err := s.sendKeys(p, pane, timeout)
+	if err == nil && twice {
+		s.sleep(150)
+		return s.sendKeys(p, pane, timeout)
+	}
+	return r, err
+}
+
+// stopsOnTwoEscs is whether keys are the one Esc that stops an agent, sent to
+// a CodeBuddy at work: it stops only when Esc is pressed twice in a row.
+func (s *CoreSource) stopsOnTwoEscs(pane string, keys any) bool {
+	if raw, ok := RawKeys(keys, nil); !ok || raw != "\x1b" || MachineOf(pane) != "" {
+		return false
+	}
+	t, err := s.terminal(pane)
+	return err == nil && s.Claude.AgentOf(t) == "codebuddy" && s.Status.CodeBuddyWorks(t)
+}
+
+func (s *CoreSource) sendKeys(p *jsonx.Object, pane string, timeout time.Duration) (any, error) {
 	s.typing.mu.Lock()
 	recent := s.now()-s.typing.typedAt[pane] < typedRecentlyMS
 	s.typing.mu.Unlock()
@@ -441,6 +471,10 @@ func (s *CoreSource) paneSendText(p *jsonx.Object, pane string) (any, error) {
 	// line as a message: typed as its own line breaks (core-source.ts).
 	if strings.Contains(text, "\x1b[200~") && s.readsKeys(t) {
 		text = ConsolePastes(text)
+	}
+	// A long paste would reach Dim's model as a file's name (submit.go).
+	if strings.Contains(text, "\x1b[200~") && s.Claude.AgentOf(t) == "dim" {
+		text = DimPastes(text)
 	}
 	if err := s.typeInto(pane, text, t); err != nil {
 		return nil, err
@@ -698,7 +732,10 @@ func (s *CoreSource) agentPrompt(p *jsonx.Object, timeout time.Duration) (any, e
 	// Grok Build on a Windows console takes a paste's line breaks as Enter,
 	// one message a line (X: @lingran7031): a message of several lines is
 	// typed, Alt+Enter between its lines, then Enter (submit.go ConsoleLines).
-	if termErr == nil && s.readsKeys(term) && BreaksLine(text) && jsonx.TrimJS(text) != "" {
+	// Dim makes a file of a long paste (submit.go DimPaste): several short ones.
+	keys := termErr == nil && s.readsKeys(term) && BreaksLine(text)
+	inParts := agent == "dim" && !dimKeepsPaste(text)
+	if (keys || inParts) && jsonx.TrimJS(text) != "" {
 		screen, screenOK := lastScreen, hasScreen
 		if !screenOK && !readAttempted {
 			screen, screenOK = s.readText(address, timeout)
@@ -706,10 +743,14 @@ func (s *CoreSource) agentPrompt(p *jsonx.Object, timeout time.Duration) (any, e
 		if screenOK {
 			screen = s.closeLimitMenu(address, screen, term, timeout)
 		}
-		if screenOK && WaitsOnPerson(screen) {
+		if screenOK && (WaitsOnPerson(screen) || inParts && dimPrompt(crlf.Split(screen, -1)) != nil) {
 			return nil, &RPCError{Code: "agent_blocked", Message: "The agent is waiting on a choice: answer the question on screen first."}
 		}
-		if err := s.typeInto(address, ConsoleLines(text), term); err != nil {
+		data := ConsoleLines(text)
+		if inParts {
+			data = DimPaste(text)
+		}
+		if err := s.typeInto(address, data, term); err != nil {
 			return nil, err
 		}
 		s.sleep(TypedSlashGapMS)
@@ -813,6 +854,21 @@ func withStarted(sent any) *jsonx.Object {
 
 var agentKind = lazyre.New(`^[\w-]+$`)
 
+const (
+	// agentStartWaitMS is how long a typed agent has to come up when the
+	// caller names no time. On a loaded computer Claude Code alone took past
+	// the 30 s it was (postmortem/883).
+	agentStartWaitMS = 45_000
+	// agentStartGraceMS is how much longer one has whose command still runs
+	// when that is over: it is starting, and closing its tab would only begin
+	// the same slow start again.
+	agentStartGraceMS = 30_000
+	// agentStartCallMS is the time for the whole agent.start call: the shell's
+	// prompt (2 s), the handoff to a fresh shell (12 s) and its prompt (8 s),
+	// then the wait above, and some to spare.
+	agentStartCallMS = 2_000 + 12_000 + 8_000 + agentStartWaitMS + agentStartGraceMS + 13_000
+)
+
 // startAgent is startAgent: types the agent's command at the pane's shell
 // and waits until the agent is up, as herdr's agent.start does. The name it
 // is given answers agent.prompt afterwards.
@@ -894,10 +950,11 @@ func (s *CoreSource) startAgent(pane string, p *jsonx.Object) (any, error) {
 	}
 	// What the screen said before: a "command not found" already there is an older one.
 	before, _ := s.screenText(pane)
-	missingBefore := len(CommandNotFound(before, kind))
+	program := AgentProgram(kind)
+	missingBefore := len(CommandNotFound(before, program))
 	conflictsBefore := len(ArgConflict(before))
 	words := make([]string, 0, len(args)+1)
-	for _, w := range append([]string{kind}, args...) {
+	for _, w := range append([]string{program}, args...) {
 		words = append(words, shellQuote(w))
 	}
 	goalAsk := 0.0
@@ -905,6 +962,9 @@ func (s *CoreSource) startAgent(pane string, p *jsonx.Object) (any, error) {
 		goalAsk = s.goalAskFor(pane, args)
 	}
 	line := strings.Join(words, " ")
+	if env := sanitizeAgentEnv(p.Val("env")); len(env) > 0 {
+		line = withEnvVars(shellNameOf(t), line, env)
+	}
 	if onOne {
 		line = onAccount(shellNameOf(t), line, account)
 	}
@@ -940,13 +1000,19 @@ func (s *CoreSource) startAgent(pane string, p *jsonx.Object) (any, error) {
 		s.typing.mu.Unlock()
 	}
 
-	wait := orNumber(val(p, "timeout_ms"))
+	wait, grace := orNumber(val(p, "timeout_ms")), 0.0
 	if wait == 0 {
-		wait = 30_000
+		wait, grace = agentStartWaitMS, agentStartGraceMS
 	}
 	deadline := s.now() + wait
+	shellPid := pidOrFg(t)
+	// What was typed still runs: the shell it was typed at is not in front.
+	running := false
+	canFastFail := !s.opts.Windows && !isWindowsShell(t)
+	exitedScreen := ""
+	hasExitedScreen := false
 	seenAt := 0.0
-	for round := 1; s.now() < deadline; round++ {
+	for round := 1; s.now() < deadline || running && s.now() < deadline+grace; round++ {
 		s.sleep(250)
 		if s.opts.Windows {
 			s.awaitProcesses()
@@ -954,17 +1020,34 @@ func (s *CoreSource) startAgent(pane string, p *jsonx.Object) (any, error) {
 		// (Without the status the agent before it left, which would have
 		// called this one up before it was, or though it never came.)
 		now, err := s.shellNow(pane, true)
+		if err == nil {
+			running = !(IsShellTerminal(now) && (shellPid == 0 || pidOrFg(now) == shellPid))
+		}
 		if err != nil || s.Claude.AgentOf(now) == "" {
 			// The shell has no such command (an agent this computer has,
 			// asked for on another machine): say so now, in its words, not
 			// in 30 s.
 			if round%4 == 0 {
 				screen, _ := s.screenText(pane)
-				if missing := CommandNotFound(screen, kind); len(missing) > missingBefore {
+				if missing := CommandNotFound(screen, program); len(missing) > missingBefore {
 					return nil, &RPCError{Code: "agent_not_found", Message: kind + " isn't installed there: " + missing[len(missing)-1]}
 				}
 				if conflicts := ArgConflict(screen); len(conflicts) > conflictsBefore {
 					return nil, &RPCError{Code: "invalid_args", Message: kind + " rejected launch arguments (check your shell alias or wrapper): " + conflicts[len(conflicts)-1]}
+				}
+				if canFastFail && now != nil && !running && StartReturnedToShell(before, screen, kind) {
+					if hasExitedScreen && exitedScreen == screen {
+						detailScreen, ok := s.screenTextLines(pane, 80)
+						if !ok {
+							detailScreen = screen
+						}
+						return nil, startFailedError("agent_quit", kind, StartFailureDetail(before, detailScreen, kind))
+					}
+					exitedScreen = screen
+					hasExitedScreen = true
+				} else {
+					exitedScreen = ""
+					hasExitedScreen = false
 				}
 			}
 			continue
@@ -984,21 +1067,34 @@ func (s *CoreSource) startAgent(pane string, p *jsonx.Object) (any, error) {
 			return obj("agent", obj("name", p.Val("name"), "pane_id", coreID(pane))), nil
 		}
 	}
-	screen, _ := s.screenText(pane)
-	last := ""
-	for _, l := range lineBreak.Split(screen, -1) {
-		if r := jsTrim(l); r != "" {
-			last = r
-		}
+	detailScreen, _ := s.screenTextLines(pane, 80)
+	code := "timeout"
+	if !running && StartReturnedToShell(before, detailScreen, kind) {
+		code = "agent_quit"
 	}
+	return nil, startFailedError(code, kind, StartFailureDetail(before, detailScreen, kind))
+}
+
+func isWindowsShell(t *jsonx.Object) bool {
+	switch shellNameOf(t) {
+	case "pwsh", "powershell", "cmd":
+		return true
+	}
+	return false
+}
+
+// startFailedError is an agent that isn't up: `timeout` when it was not seen
+// in time, which the next try may be (task.go tries once more), `agent_quit`
+// when its command ended and left what it said, which the next one says too.
+func startFailedError(code, kind, detail string) *RPCError {
 	msg := kind + " didn't start"
-	if last != "" {
+	if detail != "" {
 		// A cut through an emoji drops its first half, which JavaScript
 		// keeps (a lone surrogate Go strings cannot hold).
-		cut, _ := utf16Prefix(last, 200)
+		cut, _ := utf16Prefix(detail, 200)
 		msg += ": " + cut
 	}
-	return nil, &RPCError{Code: "timeout", Message: msg}
+	return &RPCError{Code: code, Message: msg}
 }
 
 // runningWhy is runningWhy: what a refused pane is running, so the refusal

@@ -31,9 +31,23 @@ don't go on to read Alma's own program files or change other settings.
 
 ### Window layout
 
-- **Sidebar** (left, Cmd/Ctrl+B hides it). At the top, a switch between
-  **Alma** (your chats) and **Herdr** (coding agents running in terminals —
-  Claude Code, Codex and others), Cmd/Ctrl+Shift+A flips it.
+- **Sidebar** (left, Cmd/Ctrl+B hides it). At the top, a switch between the
+  **Inbox** (what waits for you), **Alma** (your chats) and **Herdr** (coding
+  agents running in terminals — Claude Code, Codex and others);
+  Cmd/Ctrl+Shift+A flips between Alma and Herdr. At the foot,
+  Settings and, on the Herdr side, **Boards** and **Legion** as icons, and at
+  the right the computer the sidebar shows: click it to switch to another or
+  add one.
+  - Inbox: everything that waits for the user, from Alma chats, bots and
+    Herdr agents, one row for each conversation. **Needs you** has questions,
+    tools waiting to be allowed and agents stopped at a choice; a row leaves
+    when it is answered. **To read** has replies that finished while nobody
+    looked; a row leaves when it is read. The number on the tab counts Needs
+    you only. The chat is read and answered on the right without leaving
+    the inbox; **Open chat** goes to it. Keys: ↑ ↓ move, 1–9 pick an answer,
+    Enter sends it, E done, H later, U keep unread, Cmd/Ctrl+Z undo.
+    What was read or answered in the last 7 days is at the end of the list,
+    folded under **Read**; **Put back in Inbox** (U) returns a reply to it.
   - Alma side: **Pinned** (up to three threads, pin one from its menu with
     "Pin to sidebar"), **Favorites**, then chats grouped by project. A
     project shows its recent chats; "Show all · N more" expands it.
@@ -49,6 +63,9 @@ don't go on to read Alma's own program files or change other settings.
     the open one); both fold away at the bottom of the list. Later ends at its
     time or when the agent asks something; Done ends when there is new work, a
     question or a message to it, or with "Back to list" in its menu.
+    The filter icon beside the switch shows one workspace, or Unread only;
+    its **Group and sort** has the grouping, the sorting and **Workspace
+    style** (Filter icon, Chips, Cards, Deck, Dropdown, Tree).
 - **Chat** (middle): the conversation. Cmd/Ctrl+Alt+↑/↓ jumps between your
   prompts; Cmd/Ctrl+Alt+S opens a **Side chat** — a side question with this
   chat's context, in the workspace panel beside it. Several can be open at
@@ -116,6 +133,10 @@ one-shot in-thread subagents via `Task`):
   agent chats: multiple workers collaborate on a shared message board with
   channels, `@name` wake-ups, dynamic `add` / `kill` / `model` switching, and
   stall monitoring, watched live in Alma's Swarm panel.
+- **Inbox** (the sidebar's first tab; `alma inbox`, bundled `inbox` skill) — one
+  list of what waits for the user in every chat: questions and approvals to
+  decide, replies, pull requests and board cards to read. They answer there
+  without opening the chat; the command only reads.
 - **Boards** (`alma board`, bundled `board` skill) — a kanban board (`To do`,
   `In progress`, `Review`, `Done`) where each card runs in its own Herdr chat.
 
@@ -198,7 +219,9 @@ Sections, top to bottom, with what each holds:
   `alma usage --since 1d --by model` (or `--by day`) prints the same numbers;
   that one command answers "how much did this use", no need to open the
   database or the app's files.
-- **About** — version and updates (Check for updates).
+- **About** — version and updates (Check for updates), and Mobile app: the
+  QR codes and links to install Alma for iPhone (TestFlight) and Android
+  (APK, also at https://alma.now/android).
 
 The search field at the top of Settings filters sections by name.
 
@@ -216,6 +239,7 @@ The search field at the top of Settings filters sections by name.
 | Open Settings | Cmd+, |
 | Toggle sidebar | Cmd+B |
 | Switch sidebar (Alma / Herdr) | Cmd+Shift+A |
+| Open Inbox (again to go back) | Cmd+Shift+I |
 | Toggle workspace panel | Cmd+Alt+B |
 | Fill with workspace panel | Cmd+Alt+F |
 | Toggle terminal | Cmd+J |
@@ -243,6 +267,7 @@ The search field at the top of Settings filters sections by name.
 | Focus input | Cmd+L |
 | Regenerate title | Cmd+Alt+R |
 | Previous turn / Next turn | Cmd+Alt+↑ / Cmd+Alt+↓ |
+| Retry interrupted turn | F5 |
 | Side chat | Cmd+Alt+S |
 | Run action | Cmd+Shift+R |
 | Mark done and next | Cmd+Shift+S |
@@ -258,6 +283,12 @@ and agents all live on the computer.
   code with the phone. It connects over the local Wi-Fi when it can,
   otherwise through the end-to-end encrypted relay. One computer is shown at
   a time; with several paired, switch from the title of the chat list.
+- **Inbox** (the first tab): what waits for the user, from every paired
+  computer. A row opens as a card: read it, answer it, and the next one comes
+  up. In the list, swipe left for Later, right for Done. **Read**, at the
+  end, has the last 7 days; swipe there to put one back. The number on the
+  tab and on the app's icon counts Needs you only; a dot on the tab means
+  there is only something to read.
 - **Chat list**: chats grouped by project, like the desktop sidebar. A
   project shows its recent chats; expanding it shows them all, and it stays
   expanded when you come back from a chat within a minute. Long-press (iOS)

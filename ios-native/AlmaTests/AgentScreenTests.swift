@@ -1127,6 +1127,65 @@ final class HerdrPaneChatTests: XCTestCase {
         XCTAssertEqual(pane(#","agent":"grok""#)?.opensInChat, true)
         XCTAssertEqual(pane(#","agent":"grok""#)?.agentName, "Grok")
     }
+
+    /// CodeBuddy Code is in the new-tab menu with its mark, opens as a chat,
+    /// restarts, and stays in the chat for its commands (X: @0xKafki).
+    func testCodeBuddyIsKnownByName() {
+        XCTAssertEqual(AgentKind(rawValue: "codebuddy"), .codebuddy)
+        XCTAssertEqual(AgentKind.codebuddy.title, "CodeBuddy Code")
+        XCTAssertTrue(AgentKind.codebuddy.hasChat)
+        XCTAssertNotNil(UIImage(named: AgentKind.codebuddy.image))
+        XCTAssertNotNil(UIImage(named: AgentKind.codebuddy.menuImage))
+        let p = pane(#","agent":"codebuddy","agent_session":{"agent":"codebuddy","kind":"id","value":"s1"}"#)
+        XCTAssertEqual(p?.hasChat, true)
+        XCTAssertEqual(p?.opensInChat, true)
+        XCTAssertEqual(p?.canRestart, true)
+        XCTAssertEqual(p?.agentName, "CodeBuddy")
+        XCTAssertEqual(p?.commandShowsOnScreen("/compact"), false)
+        XCTAssertEqual(p?.supportsPermissionMode, true)
+        XCTAssertEqual(pane(#","agent":"codebuddy""#)?.opensInChat, true)
+        XCTAssertEqual(AgentLaunch.applyPermissionMode("bypass", to: ["-y", "--model", "m1"], agent: .codebuddy), ["--model", "m1", "--dangerously-skip-permissions"])
+        XCTAssertEqual(AgentLaunch.applyPermissionMode("ask", to: ["-y", "--model", "m1"], agent: .codebuddy), ["--model", "m1"])
+    }
+
+    /// Dim is in the new-tab menu with its mark, opens as a chat and can be
+    /// started again in another permission mode (X: @T_t__biu).
+    func testDimIsKnownByName() {
+        XCTAssertEqual(AgentKind(rawValue: "dim"), .dim)
+        XCTAssertEqual(AgentKind.dim.title, "Dim")
+        XCTAssertTrue(AgentKind.dim.hasChat)
+        XCTAssertNotNil(UIImage(named: AgentKind.dim.image))
+        XCTAssertNotNil(UIImage(named: AgentKind.dim.menuImage))
+        let p = pane(#","agent":"dim","agent_session":{"agent":"dim","kind":"id","value":"s1"}"#)
+        XCTAssertEqual(p?.hasChat, true)
+        XCTAssertEqual(p?.opensInChat, true)
+        XCTAssertEqual(p?.canRestart, true)
+        XCTAssertEqual(p?.agentName, "Dim")
+        XCTAssertEqual(p?.supportsPermissionMode, true)
+        XCTAssertEqual(pane(#","agent":"dim""#)?.opensInChat, true)
+        XCTAssertEqual(AgentLaunch.applyPermissionMode("bypass", to: ["--model", "m1"], agent: .dim), ["--permission", "full-access", "--model", "m1"])
+        XCTAssertEqual(AgentLaunch.applyPermissionMode("ask", to: ["--permission", "full-access"], agent: .dim), ["--permission", "workspace-write"])
+        XCTAssertEqual(AgentLaunch.applyPermissionMode("ask", to: ["--permission=read-only"], agent: .dim), ["--permission=read-only"])
+    }
+
+    /// CodeBuddy's screen at work: its own spinner, its tip and a waiting
+    /// message above a > between two rules.
+    func testCodeBuddyStatusLine() {
+        let rule = String(repeating: "─", count: 60)
+        let foot = "\n\(rule)\n>\n\(rule)\nfake-1 · ← for agents · ? for shortcuts"
+        let line = AgentStatusLine.parse("""
+        ✹ Waking… (4s · streaming · ↓ 2 tokens)
+          └ Tip: Drag & drop a file into the box to attach it.
+         Messages to be submitted after next tool call (press esc to interrupt and send immediately)
+         ↳ queued words
+        """ + foot)
+        XCTAssertEqual(line?.text, "Waking…")
+        XCTAssertEqual(line?.elapsed, 4)
+        XCTAssertEqual(line?.live, true)
+        XCTAssertNil(AgentStatusLine.parse("✔ Worked for 1s\n" + foot))
+        // A quoted line is no input box.
+        XCTAssertNil(AgentStatusLine.parse("✹ Waking… (4s · streaming)\n\n> quoted words"))
+    }
 }
 
 /// agy prints a refused turn only on its screen; the chat reads it there.
@@ -1669,5 +1728,45 @@ final class OmpApprovalTests: XCTestCase {
         XCTAssertFalse(raw.contains("█"))
         XCTAssertFalse(raw.contains("│"))
         XCTAssertTrue(raw.contains("Command:\n  ✓ step 1 (allowed: rule)"))
+    }
+
+    /// Claude Code opens a panel with a row of ▔ now (the user, 2027-01-01).
+    /// It was no rule to the reader, so the chat over the usage-limit menu
+    /// read as what the menu was about.
+    func testPanelsTopEdge() throws {
+        let limit = try XCTUnwrap(PendingPrompt.parse([
+            "⏺ The three releases are out and checked.",
+            "",
+            "> Continue",
+            "  ⎿  You've hit your weekly limit · resets Jan 7 at 2pm",
+            "",
+            "✻ Cogitated for 3s · done 6:56 PM",
+            String(repeating: "▔", count: 60),
+            "  What do you want to do?",
+            "",
+            "  ❯ 1. Stop and wait for limit to reset",
+            "    2. Wait here, then continue automatically at Jan 7 at 2pm",
+            "    3. Switch to usage credits",
+            "",
+            "  enter to confirm · esc to cancel",
+        ].joined(separator: "\n")))
+        XCTAssertEqual(limit.question, "What do you want to do?")
+        XCTAssertEqual(limit.options.count, 3)
+        XCTAssertNil(limit.context)
+        let permission = try XCTUnwrap(PendingPrompt.parse([
+            "⏺ The three releases are out and checked.",
+            String(repeating: "▔", count: 60),
+            " Bash command",
+            " Remove the build folder",
+            String(repeating: "╌", count: 60),
+            " │ rm -rf build",
+            String(repeating: "╌", count: 60),
+            " Do you want to proceed?",
+            " ❯ 1. Yes",
+            "   2. No",
+            "",
+            " Esc to cancel",
+        ].joined(separator: "\n")))
+        XCTAssertEqual(permission.context, .init(title: "Bash command", detail: ["Remove the build folder"], command: "rm -rf build"))
     }
 }

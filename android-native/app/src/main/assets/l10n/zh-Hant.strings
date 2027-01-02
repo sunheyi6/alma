@@ -53,7 +53,6 @@
 "All %@" = "全部 %@";
 "All Agents · %lld" = "全部 Agent · %lld";
 "All Computers" = "全部電腦";
-"All Spaces · %lld" = "全部空間 · %lld";
 "Archived · %lld" = "已封存 · %lld";
 "All kinds" = "全部類型";
 "Allow" = "允許";
@@ -293,6 +292,7 @@
 "Install an iOS runtime in Xcode, or create an emulator in Android Studio on the computer. Other Android emulators don't show here yet." = "請在電腦上的 Xcode 中安裝 iOS 執行階段，或在 Android Studio 中建立模擬器。其他 Android 模擬器暫時不會顯示在這裡。";
 "Installing Herdr Core…" = "正在安裝 Herdr Core…";
 "Interrupted" = "已中斷";
+"Reply interrupted" = "回覆已中斷";
 "It's removed from this chat on your computer too. This can't be undone." = "它也會從電腦上的這個對話中刪除，且無法撤銷。";
 "Keep Safe Mode" = "保持安全模式";
 "Keep on Main List" = "保留在主列表";
@@ -353,6 +353,7 @@
 "New Terminal" = "新增終端";
 "New Workspace" = "新增工作區";
 "Next" = "下次";
+"Next question" = "下一題";
 "No Simulators" = "沒有模擬器";
 "No Subagents" = "沒有子 Agent";
 "No Windows" = "沒有視窗";
@@ -484,6 +485,10 @@
 "Replying to yourself" = "回覆你自己";
 "Report" = "報告";
 "Report results to the chat" = "把結果彙報到對話";
+"Start a new chat when the topic changes" = "換了話題就自動開始新對話";
+"The earlier chat goes to Past Chats." = "之前的對話會放進「過往對話」。";
+"New topic, new chat" = "換了話題，已接著在新對話裡聊";
+"Earlier chat" = "之前的對話";
 "Resize list" = "調整列表寬度";
 "Restart %@" = "重啟 %@";
 "Restart & Continue" = "重啟並繼續";
@@ -728,7 +733,6 @@
 "ran %lld subagents" = "執行了 %lld 個子 Agent";
 "1 other step" = "其他 1 步";
 "%lld other steps" = "其他 %lld 步";
-"Recurring" = "迴圈";
 "Message from @%@" = "來自 @%@ 的訊息";
 "Update Alma on your computer to browse an agent's files." = "更新電腦上的 Alma 後才能瀏覽 Agent 的檔案。";
 "1 tab" = "1 個分頁";
@@ -979,6 +983,8 @@
 "Mon" = "週一";
 "Monthly on the %@" = "每月 %@";
 "New chat" = "新對話";
+"Use all skills again" = "重新使用全部技能";
+"This chat uses only %@" = "這個對話只使用 %@";
 "No matches for /%@" = "沒有符合 /%@ 的指令";
 "No voice from the Mac (HTTP %lld)" = "Mac 未回傳語音（HTTP %lld）";
 "Nothing matches “%@”" = "沒有符合「%@」的內容";
@@ -1075,6 +1081,8 @@
 
 "Worked for %@" = "用時 %@";
 "Copied" = "已複製";
+"Wrap lines" = "自動換行";
+"Don't wrap lines" = "不換行";
 "Chat deleted" = "已刪除對話";
 "%lld chats deleted" = "已刪除 %lld 個對話";
 
@@ -1192,6 +1200,7 @@
 "Go to Chat…" = "前往對話…";
 "Search Chats" = "搜尋對話";
 "New Chat" = "新對話";
+"New Topic" = "新話題";
 "Error ID: %@" = "錯誤 ID：%@";
 "Inbox" = "收件匣";
 "To Do" = "待辦";
@@ -1341,6 +1350,7 @@
 "This agent's folder isn't on the computer." = "這個 Agent 的資料夾不在電腦上。";
 "Not a git repository" = "不是 Git 儲存庫";
 "Couldn't read git" = "無法讀取 Git";
+"Update Alma on the computer that connects to %@ to see its git here." = "請更新連線到 %@ 的那台電腦上的 Alma，才能在這裡檢視它的 Git。";
 "Discard changes to %@?" = "放棄對 %@ 的更改？";
 "Discard Changes" = "放棄更改";
 "The file will be deleted. This can't be undone." = "這個檔案會被刪除，無法撤銷。";
@@ -1728,6 +1738,15 @@
 "Color (#hex)" = "顏色（#hex）";
 "Accent color (#hex)" = "主題色（#hex）";
 "Role / description" = "角色 / 描述";
+"Role file" = "角色檔案";
+"Search, or paste a GitHub link…" = "搜尋，或貼上 GitHub 連結…";
+"Import %@" = "匯入 %@";
+"Update %@" = "更新 %@";
+"Paste a GitHub link to import role files" = "貼上 GitHub 連結，匯入角色檔案";
+"GitHub has no public repository or branch at this link" = "GitHub 上沒有這個公開儲存庫或分支";
+"Too many role files at once. Link to one of the folders instead." = "角色檔案太多，請改用其中一個資料夾的連結";
+"No role files behind this link" = "這個連結裡沒有角色檔案";
+"GitHub can’t be reached" = "無法連線到 GitHub";
 "Model override (optional)" = "指定模型（選填）";
 "Daily budget USD (empty = inherit)" = "每日預算（美元，留空繼承預設）";
 "Group Chat Memberships" = "群聊成員關係";
@@ -1850,7 +1869,7 @@
 "Add by chat ID…" = "按工作階段 ID 新增…";
 "Chat ID" = "工作階段 ID";
 "Bind" = "綁定";
-"Fold a Lead's chats under it" = "子工作階段預設收在主工作階段下";
+"Fold child chats under their main chat" = "子工作階段預設收在主工作階段下";
 "Show its threads" = "展開子工作階段";
 "Hide its threads" = "收起子工作階段";
 
@@ -1883,7 +1902,11 @@
 "Add It Again" = "重新安裝";
 "Reload the extension once" = "把擴充功能重新載入一次";
 "Press the reload button on Alma's card. After that it updates by itself." = "點一下 Alma 卡片上的重新載入按鈕，以後它會自動更新。";
-"Open this chat in Alma on your computer: the steps and the folder are there." = "在電腦上開啟 Alma 裡的這個對話，那裡有安裝步驟和要拖的資料夾。";
+"Open this chat in Alma on your computer and add it there." = "在電腦上開啟 Alma 裡的這個對話，在那裡新增。";
+"Add to %@" = "新增到 %@";
+"Add by Hand" = "手動新增";
+"Web Store" = "應用程式商店";
+"Add Alma Browser on the page that opened on your computer" = "在電腦上開啟的頁面裡新增 Alma Browser";
 "Coding agents" = "程式設計代理程式";
 "Not installed" = "未安裝";
 "Update" = "更新";
@@ -1997,3 +2020,18 @@
 "It isn't your network. Sign in again on the computer: Settings → Remote Access." = "不是你的網路問題。請在電腦上打開 設定 → 遠端存取，重新登入。";
 "It isn't your network. Check the relay's access key on the computer: Settings → Remote Access." = "不是你的網路問題。請在電腦上打開 設定 → 遠端存取，檢查中繼的存取金鑰。";
 "The computer's Remote Access sign-in has expired. It isn't your network: sign in again on the computer, in Settings → Remote Access." = "電腦的遠端中繼登入已過期，不是你的網路問題。請在電腦上打開 設定 → 遠端存取，重新登入。";
+"Your computer" = "你的電腦";
+"The speech service set in Alma on your computer. Words appear when you finish speaking." = "使用電腦版 Alma 裡選好的語音辨識服務。說完後出字。";
+"Speech service" = "辨識服務";
+"Not set up" = "未設定";
+"Choose a speech service in Alma on your computer: Settings → Voice → Speech input." = "請在電腦版 Alma 裡選一個語音辨識服務：設定 → 語音 → 語音輸入。";
+"Update Alma on your computer to use its speech service." = "更新電腦上的 Alma 後才能使用它的語音辨識服務。";
+"No words were heard. Try again." = "沒有聽到內容，請再試一次。";
+"The words took too long to come. Try again." = "等了太久還沒出字，請再試一次。";
+"Qwen (DashScope)" = "千問（百鍊）";
+"Doubao (Volcengine)" = "豆包（火山引擎）";
+"Xiaomi MiMo" = "小米 MiMo";
+"OpenAI compatible" = "OpenAI 相容";
+"Keys and Trackpad" = "鍵盤和觸控板";
+"Hide Keys and Trackpad" = "隱藏鍵盤和觸控板";
+"Update Alma on your computer to open several chats with a bot." = "更新電腦上的 Alma 後才能和一個機器人同時開幾個對話。";
