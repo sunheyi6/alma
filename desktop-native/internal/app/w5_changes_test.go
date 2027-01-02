@@ -230,3 +230,29 @@ func TestChangedFilesHoverInLine(t *testing.T) {
 		}
 	}
 }
+
+// On Windows the server names a changed file with "/" separators and the tool
+// reports it with "\", sometimes relative to the workspace: still one file,
+// not a card and a row in the changed list.
+func TestW5ResListWindowsPathSeparators(t *testing.T) {
+	l := w5ResList([]msgResource{
+		{path: "D:/w/src/a.ts"},
+		{path: `D:\w\src\a.ts`, derived: true, edited: true},
+		{path: "D:/w/src/b.ts"},
+		{path: `src\b.ts`, derived: true},
+		{path: "d:/w/src/c.ts"},
+		{path: `D:\w\src\c.ts`, derived: true},
+	}, `D:\w`)
+	if len(l) != 3 {
+		t.Fatalf("got %d entries: %+v", len(l), l)
+	}
+	if l[0].path != "D:/w/src/a.ts" || !l[0].edited {
+		t.Errorf("a: %+v", l[0])
+	}
+	if l[1].path != "D:/w/src/b.ts" || l[1].derived {
+		t.Errorf("b: %+v", l[1])
+	}
+	if l[2].path != "d:/w/src/c.ts" {
+		t.Errorf("c: %+v", l[2])
+	}
+}

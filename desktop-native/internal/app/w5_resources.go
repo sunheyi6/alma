@@ -62,12 +62,16 @@ func w5ResAbs(p, ws string) string {
 }
 
 // w5ResKey is what tells two paths of one file apart from two files:
-// the path cleaned of "./", "a/../" and doubled separators.
+// the path cleaned of "./", "a/../" and doubled separators. The server
+// names a file with "/" and the tools report it with "\" on Windows, so
+// both separators are one file there, and so is either letter case.
 func w5ResKey(p string) string {
-	if strings.Contains(p, `\`) && !strings.Contains(p, "/") {
-		return p
+	s := strings.ReplaceAll(p, `\`, "/")
+	k := path.Clean(s)
+	if strings.HasPrefix(s, "//") || len(s) >= 3 && s[1] == ':' && s[2] == '/' {
+		return strings.ToLower(k)
 	}
-	return path.Clean(p)
+	return k
 }
 
 // w5ResList is the cards to show: relative paths resolved against the
